@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Tsunami Ośmiornica</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #071926;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      font-family: "Courier New", monospace;
+      color: #fff;
+      overflow: hidden;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    canvas {
+      border: 4px solid #1d4e6b;
+      background: #48cae4;
+      image-rendering: pixelated;
+      cursor: pointer;
+      max-width: 100vw;
+      max-height: 100vh;
+      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.55);
+    }
+  </style>
+</head>
+<body>
+<canvas id="game" width="360" height="640"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+
+// --- 15 SKINÓW (ostatni za 10 000 fal: Fioletowy Kraken) ---
+const SKINS = [
+  { id: 0,  name: "Koralowa",         req: 0,     main: "#ff6b8b", shade: "#c9184a", light: "#ff9ebb", eye: "#ffffff", accent: "#ffccd5", crown: false, horns: false },
+  { id: 1,  name: "Morska Fala",      req: 15,    main: "#00b4d8", shade: "#0077b6", light: "#90e0ef", eye: "#ffffff", accent: "#caf0f8", crown: false, horns: false },
+  { id: 2,  name: "Słoneczny Krab",   req: 40,    main: "#ff9f1c", shade: "#e76f51", light: "#ffbf69", eye: "#ffffff", accent: "#ffe8c2", crown: false, horns: false },
+  { id: 3,  name: "Miętowa Rafa",     req: 80,    main: "#2ec4b6", shade: "#1b7f79", light: "#80ed99", eye: "#ffffff", accent: "#d8f3dc", crown: false, horns: false },
+  { id: 4,  name: "Malinowy Bąbel",   req: 140,   main: "#e056fd", shade: "#8e24aa", light: "#f3a8ff", eye: "#ffffff", accent: "#fae0ff", crown: false, horns: false },
+  { id: 5,  name: "Złota Muszla",     req: 220,   main: "#ffd166", shade: "#d49b1a", light: "#fff3b0", eye: "#ffffff", accent: "#fff8d6", crown: false, horns: false },
+  { id: 6,  name: "Limonkowy Pływ",   req: 350,   main: "#80ed99", shade: "#38a3a5", light: "#c7f9cc", eye: "#ffffff", accent: "#e8fff0", crown: false, horns: false },
+  { id: 7,  name: "Cyjanowy Wiatr",   req: 550,   main: "#4cc9f0", shade: "#3f37c9", light: "#bde0fe", eye: "#ffffff", accent: "#e0fbfc", crown: false, horns: false },
+  { id: 8,  name: "Truskawkowy Lizak",req: 800,   main: "#ff4d6d", shade: "#a4133c", light: "#ff8fa3", eye: "#ffffff", accent: "#ffe5ec", crown: false, horns: false },
+  { id: 9,  name: "Bursztynowy Prąd", req: 1200,  main: "#f77f00", shade: "#9e2a2b", light: "#fcbf49", eye: "#ffffff", accent: "#eae2b7", crown: false, horns: false },
+  { id: 10, name: "Lazurowa Głębia",  req: 1800,  main: "#4361ee", shade: "#252a7a", light: "#8fa8ff", eye: "#ffd166", accent: "#dce4ff", crown: false, horns: false },
+  { id: 11, name: "Różowy Zachód",    req: 2600,  main: "#f15bb5", shade: "#9b2266", light: "#ff99d6", eye: "#ffffff", accent: "#ffd6ef", crown: false, horns: false },
+  { id: 12, name: "Szmaragdowy Skarb",req: 4000,  main: "#10b981", shade: "#065f46", light: "#6ee7b7", eye: "#fef08a", accent: "#d1fae5", crown: false, horns: false },
+  { id: 13, name: "Królewska Perła",   req: 6500,  main: "#7209b7", shade: "#3a0ca3", light: "#c77dff", eye: "#ffd166", accent: "#f3d5ff", crown: true,  horns: false },
+  { id: 14, name: "Fioletowy Kraken", req: 10000, main: "#7b2cbf", shade: "#3c096c", light: "#c77dff", eye: "#ffbe0b", accent: "#e0aaff", crown: true,  horns: true }
+];
+
+// --- ZAPIS POSTĘPU ---
+let totalWaves = parseInt(localStorage.getItem("tsunami_octo_total") || "0", 10);
+let bestScore  = parseInt(localStorage.getItem("tsunami_octo_best")  || "0", 10);
+let skinIndex  = parseInt(localStorage.getItem("tsunami_octo_skin")  || "0", 10);
+if (skinIndex < 0 || skinIndex >= SKINS.length) skinIndex = 0;
+
+function saveState() {
+  localStorage.setItem("tsunami_octo_total", totalWaves);
+  localStorage.setItem("tsunami_octo_best", bestScore);
+  localStorage.setItem("tsunami_octo_skin", skinIndex);
+}
+
+// --- STAN GRY: "MENU", "PLAY", "OVER", "SKINS" ---
+let screen = "MENU";
+let score = 0;
+let frame = 0;
+let skinScroll = 0;
+
+// Pozycja plaży / piasku
+const SAND_Y = 548;
+
+// Ośmiornica
+const octo = {
+  x: 92,
+  y: 270,
+  vy: 0,
+  gravity: 0.30,
+  jump: -5.8,
+  radius: 16
+};
+
+// Fale tsunami rosnące od dołu (jak na zdjęciu)
+let waves = [];
+let nextWaveTimer = 0;
+
+// Krabik na plaży pojawiający się co jakiś czas
+const crab = {
+  active: false,
+  x: -30,
+  y: SAND_Y + 14,
+  dir: 1,
+  timer: 180
+};
+
+// Lista klikalnych przycisków (wypełniana przy rysowaniu)
+let buttons = [];
+
+function addButton(id, x, y, w, h, label, bg = "#0077b6", border = "#90e0ef", textColor = "#ffffff") {
+  buttons.push({ id, x, y, w, h, label, bg, border, textColor });
+}
+
+function drawButtons() {
+  for (const b of buttons) {
+    px(b.x, b.y, b.w, b.h, b.border);
+    px(b.x + 3, b.y + 3, b.w - 6, b.h - 6, b.bg);
+    ctx.fillStyle = b.textColor;
+    ctx.font = "bold 14px Courier New";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1);
+  }
+}
+
+function hitButton(pxX, pxY) {
+  for (const b of buttons) {
+    if (pxX >= b.x && pxX <= b.x + b.w && pxY >= b.y && pxY <= b.y + b.h) {
+      return b.id;
+    }
+  }
+  return null;
+}
+
+// --- POMOCNICZE RYSOWANIE PIKSELOWE ---
+function px(x, y, w, h, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+}
+
+// --- SCENERIA: PLAŻA, PARAWANY, MORZE, KRABIK ---
+function drawBeachScene() {
+  // Niebo
+  px(0, 0, 360, 210, "#48cae4");
+  px(0, 210, 360, 140, "#90e0ef");
+
+  // Słońce
+  px(285, 42, 36, 36, "#ffd166");
+  px(289, 46, 28, 28, "#fff3b0");
+
+  // Dalekie morze i horyzont
+  px(0, 330, 360, 218, "#0096c7");
+  // Paski falowania na wodzie w tle
+  for (let y = 344; y < SAND_Y - 12; y += 22) {
+    const shift = ((frame * 1.1) + y * 3) % 48;
+    for (let x = -48; x < 380; x += 48) {
+      px(x + shift, y, 22, 4, "#48cae4");
+      px(x + shift + 26, y + 2, 10, 3, "#caf0f8");
+    }
+  }
+
+  // Plaże / piasek na dole
+  px(0, SAND_Y, 360, 92, "#f4d35e");
+  px(0, SAND_Y + 26, 360, 66, "#ee964b");
+
+  // Parawany plażowe w tle przesuwające się lekko z ruchem świata
+  const parasolColors = [
+    ["#ff595e", "#ffffff"],
+    ["#ffca3a", "#1982c4"],
+    ["#8ac926", "#ffffff"],
+    ["#ff6b8b", "#ffd166"]
+  ];
+  const spacing = 135;
+  const scrollX = (frame * 1.1) % spacing;
+
+  for (let i = -1; i < 4; i++) {
+    const baseX = Math.round(i * spacing - scrollX + 45);
+    const baseY = SAND_Y - 14;
+    const pal = parasolColors[Math.abs(i) % parasolColors.length];
+
+    // Kij parawanu
+    px(baseX + 14, baseY - 16, 4, 22, "#8d5524");
+    // Daszek parawanu (pikselowy łuk)
+    px(baseX, baseY - 20, 32, 6, pal[0]);
+    px(baseX + 4, baseY - 24, 24, 4, pal[1]);
+    px(baseX + 8, baseY - 28, 16, 4, pal[0]);
+    px(baseX + 8, baseY - 20, 8, 6, pal[1]);
+    px(baseX + 20, baseY - 20, 8, 6, pal[1]);
+  }
+
+  // Krabik pojawiający się co jakiś czas po piasku
+  if (crab.active) {
+    const cx = Math.round(crab.x);
+    const cy = Math.round(crab.y);
+    const legAnim = Math.floor(frame / 6) % 2;
+
+    // Ciało kraba
+    px(cx - 8, cy - 4, 16, 8, "#ff4d4d");
+    px(cx - 6, cy - 6, 12, 2, "#ff7575");
+    // Oczy
+    px(cx - 4, cy - 10, 2, 4, "#ff4d4d");
+    px(cx + 2, cy - 10, 2, 4, "#ff4d4d");
+    px(cx - 4, cy - 11, 2, 2, "#111111");
+    px(cx + 2, cy - 11, 2, 2, "#111111");
+    // Szczypce
+    px(cx - 12, cy - 6 + legAnim, 4, 4, "#ff4d4d");
+    px(cx + 8, cy - 6 - legAnim, 4, 4, "#ff4d4d");
+    // Nóżki
+    px(cx - 10, cy + 4, 2, 3 + legAnim, "#b51717");
+    px(cx - 4, cy + 4, 2, 4 - legAnim, "#b51717");
+    px(cx + 2, cy + 4, 2, 3 + legAnim, "#b51717");
+    px(cx + 8, cy + 4, 2, 4 - legAnim, "#b51717");
+  }
+}
+
+// --- FALA TSUNAMI ROSNĄCA OD DOŁU (wzór z obrazka) ---
+// Każda fala ma:
+// - x: pozycja pozioma środka/grzbietu
+// - growth: 0.0 -> 1.0 (zaczyna jako niski półksiężyc/falka przy piasku, rośnie w wysoką podwijającą się falę)
+// - passed: czy gracz już ją zaliczył
+function drawTsunamiWave(w) {
+  const g = Math.max(0.08, Math.min(1.0, w.growth));
+  const baseY = SAND_Y + 8;
+  const waveHeight = Math.round(34 + g * 188); // od niskiej fali po wysokie tsunami
+  const waveWidth = Math.round(34 + g * 58);
+  const wx = Math.round(w.x);
+  const animShift = Math.floor(frame / 6) % 2;
+
+  // Podstawa fali wyrastająca z dołu / plaży
+  px(wx - waveWidth * 0.45, baseY - Math.round(waveHeight * 0.35), waveWidth * 0.9, Math.round(waveHeight * 0.35) + 12, "#0077b6");
+
+  // Zakrzywiony korpus fali rosnący ku górze i lekko podwijający się w prawo (jak na zdjęciu)
+  const steps = 16;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps; // 0 = dół, 1 = czubek grzbietu
+    // Łuk wznoszący się i lekko wyginający się do przodu
+    const archX = wx - waveWidth * 0.35 + Math.sin(t * Math.PI * 0.72) * (waveWidth * 0.68) + (t > 0.7 ? (t - 0.7) * 28 : 0);
+    const archY = baseY - t * waveHeight;
+    const thick = Math.max(8, Math.round((1 - t * 0.52) * (24 + g * 18)));
+
+    // Głęboki błękit
+    px(archX - thick * 0.5, archY, thick, Math.ceil(waveHeight / steps) + 4, "#0077b6");
+    // Jaśniejszy grzbiet przedni
+    px(archX + thick * 0.1, archY, Math.max(4, thick * 0.45), Math.ceil(waveHeight / steps) + 3, "#00b4d8");
+  }
+
+  // Piana na grzbiecie i podwijającym się czubku fali (jak na obrazku)
+  const tipX = wx - waveWidth * 0.35 + Math.sin(0.72 * Math.PI) * (waveWidth * 0.68) + 8;
+  const tipY = baseY - waveHeight;
+
+  px(tipX - 10, tipY - 4, 24, 10, "#90e0ef");
+  px(tipX - 6, tipY - 8 + animShift, 18, 6, "#caf0f8");
+  px(tipX + 8, tipY + 2, 10, 10, "#90e0ef");
+
+  // Piana wzdłuż zbocza fali
+  for (let s = 2; s <= 11; s += 3) {
+    const st = s / steps;
+    const sx = wx - waveWidth * 0.35 + Math.sin(st * Math.PI * 0.72) * (waveWidth * 0.68);
+    const sy = baseY - st * waveHeight;
+    px(sx + 2, sy + ((s + animShift) % 2) * 2, 8, 6, "#caf0f8");
+  }
+
+  // Latające pikselowe kropelki piany wokół fali
+  const dropOffset = ((frame * 2) % 18) - 9;
+  px(tipX + 14 + dropOffset, tipY - 12 - (frame % 10), 4, 4, "#caf0f8");
+  px(tipX - 16, tipY + 12 - ((frame + 5) % 12), 4, 4, "#90e0ef");
+  if (g > 0.45) {
+    px(tipX + 20, tipY + 22 + ((frame % 8) - 4), 4, 4, "#ffffff");
+  }
+}
+
+// --- ŁADNIEJSZA PIKSELOWA OŚMIORNICA (nie płaski kwadrat, w stylu pixel-art) ---
+function drawOctopus(cx, cy, skin, tilt = 0, scale = 1) {
+  const p = 3 * scale;
+  const x = Math.round(cx);
+  const y = Math.round(cy);
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
+
+  const r = (rx, ry, rw, rh, col) => {
+    px(rx * p, ry * p, rw * p, rh * p, col);
+  };
+
+  // Korona dla 14 i 15 skina
+  if (skin.crown) {
+    r(-3, -11, 6, 2, "#ffd166");
+    r(-3, -13, 1, 2, "#ffd166");
+    r(-0.5, -13, 1, 2, "#ffd166");
+    r(2, -13, 1, 2, "#ffd166");
+    r(-1, -11, 2, 1, "#ff4d6d");
+  }
+
+  // Różki / macki na czubku dla Krakena (10 000 fal)
+  if (skin.horns) {
+    r(-6, -9, 2, 3, skin.shade);
+    r(4, -9, 2, 3, skin.shade);
+  }
+
+  // Zaokrąglona kopuła głowy (schodki pikselowe)
+  r(-3, -9, 6, 1, skin.main);
+  r(-5, -8, 10, 2, skin.main);
+  r(-6, -6, 12, 5, skin.main);
+  r(-5, -1, 10, 3, skin.main);
+
+  // Podświetlenie na górze głowy i cień po lewej/dole
+  r(-3, -8, 5, 1, skin.light);
+  r(-5, -6, 2, 1, skin.light);
+  r(-6, -3, 2, 4, skin.shade);
+  r(-4, 1, 8, 1, skin.shade);
+
+  // Policzki
+  r(-3, 0, 2, 1, skin.accent);
+  r(3, 0, 2, 1, skin.accent);
+
+  // Uśmiech
+  r(-1, 1, 2, 1, skin.shade);
+
+  // Duże, wyraziste oczy z błyskiem
+  r(-3, -4, 3, 4, skin.eye);
+  r(1, -4, 3, 4, skin.eye);
+  r(-2, -3, 2, 3, "#121629");
+  r(2, -3, 2, 3, "#121629");
+  r(-2, -3, 1, 1, "#ffffff");
+  r(2, -3, 1, 1, "#ffffff");
+
+  // Falujące macki na dole (4 pary / 6 macek)
+  const w1 = Math.sin(frame * 0.22) * 1.4;
+  const w2 = Math.cos(frame * 0.22) * 1.4;
+
+  const tentacles = [
+    { bx: -5, wy: w1 },
+    { bx: -2, wy: w2 },
+    { bx: 1,  wy: w1 },
+    { bx: 4,  wy: w2 }
+  ];
+
+  tentacles.forEach((t, idx) => {
+    const oy = Math.round(t.wy);
+    const col = idx % 2 === 0 ? skin.main : skin.light;
+    r(t.bx, 2, 2, 2, col);
+    r(t.bx + (oy > 0 ? 1 : 0), 4, 2, 2, skin.main);
+    r(t.bx + (oy < 0 ? -1 : 0), 6, 2, 2, skin.shade);
+  });
+
+  ctx.restore();
+}
+
+// --- LOGIKA GRY ---
+function startNewRun() {
+  octo.x = 92;
+  octo.y = 240;
+  octo.vy = octo.jump;
+  waves = [];
+  score = 0;
+  nextWaveTimer = 25;
+  screen = "PLAY";
+}
+
+function spawnTsunami() {
+  // Fala pojawia się z prawej i rośnie od dołu w miarę zbliżania się
+  waves.push({
+    x: 395,
+    growth: 0.12,
+    speed: 2.35,
+    passed: false
+  });
+}
+
+function updateCrab() {
+  if (!crab.active) {
+    crab.timer--;
+    if (crab.timer <= 0) {
+      crab.active = true;
+      crab.dir = Math.random() < 0.5 ? 1 : -1;
+      crab.x = crab.dir === 1 ? -20 : 380;
+    }
+  } else {
+    crab.x += crab.dir * 1.1;
+    if (crab.x < -30 || crab.x > 390) {
+      crab.active = false;
+      crab.timer = 240 + Math.floor(Math.random() * 240);
+    }
+  }
+}
+
+function update() {
+  frame++;
+  updateCrab();
+
+  if (screen === "MENU") {
+    octo.x = 92;
+    octo.y = 265 + Math.sin(frame * 0.06) * 8;
+    // Delikatna demonstracyjna fala w tle menu
+    if (frame % 150 === 0) {
+      waves.push({ x: 390, growth: 0.2, speed: 2.0, passed: true });
+    }
+    for (let i = waves.length - 1; i >= 0; i--) {
+      waves[i].x -= waves[i].speed;
+      waves[i].growth = Math.min(0.85, waves[i].growth + 0.004);
+      if (waves[i].x < -120) waves.splice(i, 1);
+    }
+    return;
+  }
+
+  if (screen !== "PLAY") return;
+
+  // Grawitacja ośmiornicy
+  octo.vy += octo.gravity;
+  octo.y += octo.vy;
+
+  if (octo.y < 28) {
+    octo.y = 28;
+    octo.vy = 0;
+  }
+
+  // Upadek w piasek = koniec gry
+  if (octo.y + octo.radius >= SAND_Y + 4) {
+    screen = "OVER";
+    return;
+  }
+
+  // Generowanie nowych fal-tsunami
+  nextWaveTimer--;
+  if (nextWaveTimer <= 0) {
+    spawnTsunami();
+    nextWaveTimer = 92;
+  }
+
+  // Ruch fal, ich wzrost od dołu i kolizja
+  for (let i = waves.length - 1; i >= 0; i--) {
+    const w = waves[i];
+    w.x -= w.speed;
+    // Rośnie szybciej gdy jest bliżej środka ekranu
+    w.growth = Math.min(1.0, w.growth + 0.0075);
+
+    const waveHeight = 34 + w.growth * 188;
+    const waveTopY = (SAND_Y + 8) - waveHeight;
+    const waveHalfW = (34 + w.growth * 58) * 0.42;
+
+    // Kolizja z ciałem fali (od czubka fali w dół do piasku)
+    const dx = Math.abs(octo.x - w.x);
+    if (dx < waveHalfW + octo.radius - 4 && octo.y + octo.radius - 3 > waveTopY) {
+      screen = "OVER";
+      return;
+    }
+
+    // Zaliczenie przeskoczonej fali
+    if (!w.passed && w.x + waveHalfW < octo.x - octo.radius * 0.5) {
+      w.passed = true;
+      score++;
+      totalWaves++;
+      if (score > bestScore) bestScore = score;
+      saveState();
+    }
+
+    if (w.x < -140) {
+      waves.splice(i, 1);
+    }
+  }
+}
+
+// --- EKRANY UI ---
+function drawMenu() {
+  px(26, 56, 308, 112, "#072a40");
+  px(30, 60, 300, 104, "#0d3b66");
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#90e0ef";
+  ctx.font = "bold 22px Courier New";
+  ctx.fillText("TSUNAMI OŚMIORNICA", 180, 96);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "13px Courier New";
+  ctx.fillText("ŁĄCZNE FALE: " + totalWaves + " / 10000", 180, 124);
+  ctx.fillText("NAJLEPSZY WYNIK: " + bestScore, 180, 146);
+
+  const curSkin = SKINS[skinIndex];
+  drawOctopus(180, 265, curSkin, Math.sin(frame * 0.06) * 0.12, 1.35);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 13px Courier New";
+  ctx.fillText("SKIN: " + curSkin.name.toUpperCase(), 180, 342);
+
+  ctx.fillStyle = "#ffd166";
+  ctx.font = "bold 15px Courier New";
+  ctx.fillText("KLIKNIJ / SPACJA ABY PŁYNĄĆ", 180, 382);
+
+  addButton("SKINY", 70, 412, 220, 44, "SKINY I POSTĘP (15)", "#118ab2", "#90e0ef");
+}
+
+function drawPlayUI() {
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  px(140, 22, 80, 46, "#072a40");
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 28px Courier New";
+  ctx.fillText(score, 180, 55);
+}
+
+function drawGameOver() {
+  px(0, 0, 360, 640, "rgba(7, 25, 38, 0.58)");
+  px(32, 125, 296, 330, "#90e0ef");
+  px(36, 129, 288, 322, "#0d3b66");
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#ff6b8b";
+  ctx.font = "bold 26px Courier New";
+  ctx.fillText("KONIEC GRY", 180, 168);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "15px Courier New";
+  ctx.fillText("FALE W TYM BIEGU: " + score, 180, 204);
+  ctx.fillText("ŁĄCZNE FALE: " + totalWaves + " / 10000", 180, 230);
+  ctx.fillText("REKORD: " + bestScore, 180, 256);
+
+  const curSkin = SKINS[skinIndex];
+  ctx.fillStyle = "#ffd166";
+  ctx.font = "bold 12px Courier New";
+  ctx.fillText("AKTUALNY SKIN: " + curSkin.name.toUpperCase(), 180, 282);
+
+  addButton("RETRY",   55, 302, 250, 42, "ZAGRAJ PONOWNIE", "#06d6a0", "#b8f2e6", "#071926");
+  addButton("SKINY",   55, 352, 250, 42, "ZMIEŃ SKINA / POSTĘP", "#118ab2", "#90e0ef");
+  addButton("MENU",    55, 402, 250, 42, "MENU GŁÓWNE", "#3a86ff", "#a2d2ff");
+}
+
+function drawSkinsScreen() {
+  px(0, 0, 360, 640, "#071926");
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#90e0ef";
+  ctx.font = "bold 20px Courier New";
+  ctx.fillText("SKINY (15)", 180, 36);
+
+  ctx.fillStyle = "#ffd166";
+  ctx.font = "bold 13px Courier New";
+  ctx.fillText("PRZEBYŁEŚ ŁĄCZNIE: " + totalWaves + " FAL", 180, 58);
+
+  // Pasek postępu do 10 000 fal (Krakena)
+  const barX = 36, barY = 68, barW = 288, barH = 14;
+  const pct = Math.min(1, totalWaves / 10000);
+  px(barX, barY, barW, barH, "#1d3557");
+  px(barX + 2, barY + 2, Math.max(0, (barW - 4) * pct), barH - 4, "#9d4edd");
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 10px Courier New";
+  ctx.fillText("CEL KRAKEN: " + totalWaves + " / 10000 (" + Math.floor(pct * 100) + "%)", 180, barY + 11);
+
+  // Lista przewijalna 15 skinów
+  const listTop = 94;
+  const listBottom = 568;
+  const itemH = 66;
+  const gap = 8;
+  const totalH = SKINS.length * (itemH + gap);
+  const maxScroll = Math.max(0, totalH - (listBottom - listTop));
+  skinScroll = Math.max(0, Math.min(maxScroll, skinScroll));
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(18, listTop, 324, listBottom - listTop);
+  ctx.clip();
+
+  SKINS.forEach((s, idx) => {
+    const iy = Math.round(listTop + idx * (itemH + gap) - skinScroll);
+    if (iy + itemH < listTop || iy > listBottom) return;
+
+    const unlocked = totalWaves >= s.req;
+    const selected = idx === skinIndex;
+
+    const borderCol = selected ? "#ffd166" : (unlocked ? "#48cae4" : "#2b4156");
+    const cardBg = selected ? "#1b4965" : (unlocked ? "#0d3b66" : "#111f2d");
+
+    px(22, iy, 316, itemH, borderCol);
+    px(25, iy + 3, 310, itemH - 6, cardBg);
+
+    // Podgląd ośmiornicy (przyciemniony jeśli zablokowany)
+    ctx.save();
+    if (!unlocked) ctx.globalAlpha = 0.45;
+    drawOctopus(58, iy + itemH / 2 + 2, s, 0, 0.85);
+    ctx.restore();
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = unlocked ? "#ffffff" : "#8d99ae";
+    ctx.font = "bold 13px Courier New";
+    ctx.fillText((idx + 1) + ". " + s.name, 94, iy + 24);
+
+    if (unlocked) {
+      const remToKraken = Math.max(0, 10000 - totalWaves);
+      ctx.fillStyle = selected ? "#ffd166" : "#80ed99";
+      ctx.font = "bold 11px Courier New";
+      ctx.fillText(
+        selected
+          ? "WYBRANY (KLIKNIJ ABY POTWIERDZIĆ)"
+          : (s.req === 0 ? "DOSTĘPNY OD STARTU — KLIKNIJ" : "ODBLOKOWANY (WYM. " + s.req + " FAL)"),
+        94,
+        iy + 44
+      );
+      if (idx === SKINS.length - 1 && remToKraken === 0) {
+        ctx.fillStyle = "#e0aaff";
+        ctx.font = "10px Courier New";
+        ctx.fillText("KRÓL GŁĘBIN ZDOBYTY!", 94, iy + 57);
+      }
+    } else {
+      const left = s.req - totalWaves;
+      ctx.fillStyle = "#ff9ebb";
+      ctx.font = "bold 11px Courier New";
+      ctx.fillText("WYMAGA: " + s.req + " FAL (BRAKUJE: " + left +
